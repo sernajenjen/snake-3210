@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>3210 Snake</title>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+      user-select: none;
+    }
+    body {
+      background-color: #1a1a1a;
+      color: #9bbc0f;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+      overflow: hidden;
+    }
+    .header {
+      width: 296px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 16px;
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+    canvas {
+      background-color: #9bbc0f;
+      border: 8px solid #306230;
+      border-radius: 8px;
+      box-shadow: 0 0 15px rgba(155, 188, 15, 0.2);
+    }
+    .controls {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(3, 85px);
+      grid-template-rows: repeat(2, 70px);
+      gap: 10px;
+    }
+    button {
+      background-color: #306230;
+      color: #9bbc0f;
+      border: 2px solid #9bbc0f;
+      border-radius: 14px;
+      font-size: 26px;
+      font-weight: bold;
+    }
+    button:active, button.pressed {
+      background-color: #9bbc0f;
+      color: #0f380f;
+    }
+    .up { grid-column: 2; grid-row: 1; }
+    .left { grid-column: 1; grid-row: 2; }
+    .down { grid-column: 2; grid-row: 2; }
+    .right { grid-column: 3; grid-row: 2; }
+    .sound-btn {
+      margin-top: 14px;
+      font-size: 13px;
+      padding: 8px 16px;
+      border-radius: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span>SCORE: <span id="score">0000</span></span>
+    <span>BEST: <span id="highScore">0000</span></span>
+  </div>
+
+  <canvas id="game" width="280" height="280"></canvas>
+
+  <div class="controls">
+    <button class="up" id="btn-UP">⬆️</button>
+    <button class="left" id="btn-LEFT">⬅️</button>
+    <button class="down" id="btn-DOWN">⬇️</button>
+    <button class="right" id="btn-RIGHT">➡️</button>
+  </div>
+
+  <button class="sound-btn" id="soundToggle">🔊 SOUND: ON</button>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js');
+    }
+
+    let soundOn = true;
+    let audioCtx = null;
+
+    function playBeep(freq, duration, type = "square") {
+      if (!soundOn) return;
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const soundBtn = document.getElementById("soundToggle");
+    function toggleSound(e) {
+      if (e) e.preventDefault();
+      soundOn = !soundOn;
+      soundBtn.innerText = soundOn ? "🔊 SOUND: ON" : "🔇 SOUND: OFF";
+      if (soundOn) playBeep(600, 0.08);
+    }
+    soundBtn.addEventListener("touchstart", toggleSound, { passive: false });
+    soundBtn.addEventListener("click", (e) => { if (e.pointerType !== "touch") toggleSound(); });
+
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const box = 14;
+    let score = 0;
+    let speed = 135;
+    let highScore = parseInt(localStorage.getItem("snakeHighScore")) || 0;
+
+    function formatScore(num) {
+      return num.toString().padStart(4, '0');
+    }
+    document.getElementById("highScore").innerText = formatScore(highScore);
+
+    let snake = [
+      { x: 9 * box, y: 10 * box },
+      { x: 8 * box, y: 10 * box },
+      { x: 7 * box, y: 10 * box }
+    ];
+    let food = spawnFood();
+    let d = "RIGHT";
+    let dirQueue = [];
+
+    function spawnFood() {
+      let newFood;
+      while (true) {
+        newFood = {
+          x: Math.floor(Math.random() * (canvas.width / box)) * box,
+          y: Math.floor(Math.random() * (canvas.height / box)) * box
+        };
+        if (!snake.some(part => part.x === newFood.x && part.y === newFood.y)) {
+          return newFood;
+        }
+      }
+    }
+
+    function queueDir(dir) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      const lastDir = dirQueue.length > 0 ? dirQueue[dirQueue.length - 1] : d;
+      const opposites = { LEFT: "RIGHT", RIGHT: "LEFT", UP: "DOWN", DOWN: "UP" };
+
+      if (dir !== lastDir && dir !== opposites[lastDir] && dirQueue.length < 2) {
+        dirQueue.push(dir);
+        const freqs = { UP: 520, DOWN: 380, LEFT: 440, RIGHT: 440 };
+        playBeep(freqs[dir], 0.035);
+      }
+    }
+
+    ["UP", "DOWN", "LEFT", "RIGHT"].forEach(dir => {
+      const btn = document.getElementById("btn-" + dir);
+      btn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        btn.classList.add("pressed");
+        queueDir(dir);
+      }, { passive: false });
+      btn.addEventListener("touchend", () => btn.classList.remove("pressed"));
+      btn.addEventListener("mousedown", () => queueDir(dir));
+    });
+
+    let touchStartX = 0, touchStartY = 0;
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (!touchStartX || !touchStartY) return;
+      let dx = e.touches[0].clientX - touchStartX;
+      let dy = e.touches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 15 || Math.abs(dy) > 15) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          queueDir(dx > 0 ? "RIGHT" : "LEFT");
+        } else {
+          queueDir(dy > 0 ? "DOWN" : "UP");
+        }
+        touchStartX = 0;
+        touchStartY = 0;
+      }
+    }, { passive: false });
+
+    function gameLoop() {
+      if (dirQueue.length > 0) {
+        d = dirQueue.shift();
+      }
+
+      ctx.fillStyle = "#9bbc0f";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < snake.length; i++) {
+        ctx.fillStyle = "#0f380f";
+        ctx.fillRect(snake[i].x + 1, snake[i].y + 1, box - 2, box - 2);
+        if (i === 0) {
+          ctx.fillStyle = "#9bbc0f";
+          ctx.fillRect(snake[i].x + 4, snake[i].y + 4, 2, 2);
+        }
+      }
+
+      ctx.fillStyle = "#0f380f";
+      const fx = food.x, fy = food.y, s = box / 3;
+      ctx.fillRect(fx + s, fy, s, s);
+      ctx.fillRect(fx, fy + s, s, s);
+      ctx.fillRect(fx + 2 * s, fy + s, s, s);
+      ctx.fillRect(fx + s, fy + 2 * s, s, s);
+
+      let snakeX = snake[0].x;
+      let snakeY = snake[0].y;
+
+      if (d == "LEFT") snakeX -= box;
+      if (d == "UP") snakeY -= box;
+      if (d == "RIGHT") snakeX += box;
+      if (d == "DOWN") snakeY += box;
+
+      if (snakeX < 0) snakeX = canvas.width - box;
+      if (snakeX >= canvas.width) snakeX = 0;
+      if (snakeY < 0) snakeY = canvas.height - box;
+      if (snakeY >= canvas.height) snakeY = 0;
+
+      if (snakeX == food.x && snakeY == food.y) {
+        score += 10;
+        document.getElementById("score").innerText = formatScore(score);
+        playBeep(660, 0.06);
+        setTimeout(() => playBeep(880, 0.08), 65);
+
+        if (score > highScore) {
+          highScore = score;
+          localStorage.setItem("snakeHighScore", highScore);
+          document.getElementById("highScore").innerText = formatScore(highScore);
+        }
+
+        if (speed > 65) speed -= 3;
+        food = spawnFood();
+      } else {
+        snake.pop();
+      }
+
+      let newHead = { x: snakeX, y: snakeY };
+
+      if (snake.some(part => part.x === newHead.x && part.y === newHead.y)) {
+        playBeep(200, 0.15);
+        setTimeout(() => playBeep(140, 0.3), 160);
+        setTimeout(() => {
+          alert("GAME OVER!\nScore: " + score + "\nBest: " + highScore);
+          location.reload();
+        }, 450);
+        return;
+      }
+
+      snake.unshift(newHead);
+      setTimeout(gameLoop, speed);
+    }
+
+    setTimeout(gameLoop, speed);
+  </script>
+</body>
+</html>
